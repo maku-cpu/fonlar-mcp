@@ -180,11 +180,22 @@ def karsilastir_fonlar(fon_1: str, fon_2: str, periyod: str = "1yil") -> dict:
 @mcp.tool()
 def ara_fon(metin: str, limit: int = 20) -> dict:
     """
-    Fon kodu veya ünvanına göre fon arar.
+    Fon kodu veya ünvanına göre TEFAS'ta fon arar / listeler.
+
+    Bu tool fon listeleme, filtreleme ve keşif için ana giriş noktasıdır.
+    Kullanım örnekleri:
+    - "Altın fonlarını listele" → ara_fon("altın")
+    - "AK Portföy'ün tüm fonları" → ara_fon("AK PORTFÖY")
+    - "Hangi BIST 30 fonları var?" → ara_fon("BIST 30")
+    - "Teknoloji fonları neler?" → ara_fon("teknoloji")
+
+    Çoklu adımlı sorularda (örn: "altın fonlarının en getirili olanı")
+    İLK ADIM olarak bu tool'u çağır, sonra dönen kodları diğer tool'lara
+    (donemsel_getiri_ozeti, get_fon_portfoy vb.) besle.
 
     Args:
-        metin: Aranacak metin (örn: "altın", "AK PORTFÖY", "TTE").
-        limit: Dönecek maksimum sonuç (default 20).
+        metin: Aranacak kelime/fon kodu (örn: "altın", "AK PORTFÖY", "TTE").
+        limit: Dönecek maksimum sonuç sayısı (default 20).
     """
     try:
         rows = tefas.fon_unvan_ara(metin)
@@ -226,14 +237,16 @@ def donemsel_getiri_ozeti(fon_kodu: str) -> dict:
                     "success": True,
                     "fon_kodu": kod,
                     "fon_unvan": r.get("fonUnvan") or r.get("unvan"),
-                    "getiriler": {
-                        "1ay": r.get("getiri1A"),
-                        "3ay": r.get("getiri3A"),
-                        "6ay": r.get("getiri6A"),
-                        "yil_basi": r.get("getiriYB"),
-                        "1yil": r.get("getiri1Y"),
-                        "3yil": r.get("getiri3Y"),
-                        "5yil": r.get("getiri5Y"),
+                    "fon_turu": r.get("fonTurAciklama"),
+                    "risk_degeri": r.get("riskDegeri"),
+                    "getiriler_yuzde": {
+                        "1ay": r.get("getiri1a"),
+                        "3ay": r.get("getiri3a"),
+                        "6ay": r.get("getiri6a"),
+                        "yil_basi": r.get("getiriyb"),
+                        "1yil": r.get("getiri1y"),
+                        "3yil": r.get("getiri3y"),
+                        "5yil": r.get("getiri5y"),
                     },
                 }
         return {"success": False, "error": f"{kod} dönemsel getiri tablosunda yok"}
