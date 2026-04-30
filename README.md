@@ -80,6 +80,77 @@ veya proje kökünde `.mcp.json`:
 }
 ```
 
+## Diğer MCP Client'larla Kullanım
+
+MCP standart bir protokol — Claude'a özel değil. `fonlar-mcp` aşağıdaki tüm
+client'larla **aynı server kodu** ile çalışır, sadece config dosyasının
+yeri/formatı değişir.
+
+### Cursor
+
+`~/.cursor/mcp.json` veya proje kökünde `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "fonlar": {
+      "command": "uv",
+      "args": ["--directory", "/MUTLAK/PATH/fonlar-mcp", "run", "fonlar-mcp"]
+    }
+  }
+}
+```
+
+### Windsurf
+
+`~/.codeium/windsurf/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "fonlar": {
+      "command": "uv",
+      "args": ["--directory", "/MUTLAK/PATH/fonlar-mcp", "run", "fonlar-mcp"]
+    }
+  }
+}
+```
+
+### Antigravity (Google)
+
+Settings → MCP Servers, veya `~/.antigravity/mcp_settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "fonlar": {
+      "command": "uv",
+      "args": ["--directory", "/MUTLAK/PATH/fonlar-mcp", "run", "fonlar-mcp"]
+    }
+  }
+}
+```
+
+### Zed
+
+`~/.config/zed/settings.json` içinde `context_servers` bloğu:
+
+```json
+{
+  "context_servers": {
+    "fonlar": {
+      "command": {
+        "path": "uv",
+        "args": ["--directory", "/MUTLAK/PATH/fonlar-mcp", "run", "fonlar-mcp"]
+      }
+    }
+  }
+}
+```
+
+> `uv` yoksa alternatif olarak doğrudan Python kullanılabilir:
+> `"command": "python3", "args": ["-m", "fonlar_mcp.server"], "env": {"PYTHONPATH": "/MUTLAK/PATH/fonlar-mcp/src"}`
+
 ## Test
 
 MCP Inspector ile araçları manuel deneyebilirsin:
