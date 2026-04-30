@@ -1,0 +1,26 @@
+[project]
+name = "fonlar-mcp"
+version = "0.1.0"
+description = "TEFAS verilerini Claude'a sunan MCP sunucusu (Türk yatırım fonları)"
+readme = "README.md"
+license = { text = "MIT" }
+keywords = ["mcp", "claude", "tefas", "fon", "yatirim", "turkey"]
+requires-python = ">=3.10"
+dependencies = [
+    "mcp[cli]>=1.0.0",
+    "requests>=2.31.0",
+]
+
+[project.scripts]
+fonlar-mcp = "fonlar_mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com/maku-cpu/fonlar-mcp"
+Issues = "https://github.com/maku-cpu/fonlar-mcp/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fonlar_mcp"]
