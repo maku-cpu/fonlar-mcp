@@ -36,21 +36,36 @@ def get_fon_fiyat(fon_kodu: str) -> dict:
     """
     try:
         ozet = tefas.fon_son_iki_fiyat(fon_kodu)
-        if not ozet:
-            return {"success": False, "error": f"{fon_kodu} için fiyat verisi bulunamadı"}
-
         anlik = tefas.fon_anlik_bilgi(fon_kodu) or {}
+
+        if not ozet and not anlik:
+            return {
+                "success": False,
+                "error": f"{fon_kodu} için veri gelmedi (TEFAS rate-limit veya geçersiz kod)",
+            }
+
+        # TEFAS'ta erişilebilir mi: fon_anlik_bilgi'den veri dönmüşse evet
+        # (TEFAS sadece aktif/listeli fonlar için anlık veri verir).
+        tefas_aktif = bool(anlik) and anlik.get("sonFiyat") is not None
+
         return {
             "success": True,
-            "fon_kodu": ozet["fon_kodu"],
+            "fon_kodu": (ozet or {}).get("fon_kodu") or fon_kodu.upper(),
             "fon_unvan": anlik.get("fonUnvan"),
-            "son_tarih": ozet["son_tarih"],
-            "son_fiyat": ozet["son_fiyat"],
-            "onceki_tarih": ozet["onceki_tarih"],
-            "onceki_fiyat": ozet["onceki_fiyat"],
-            "gunluk_getiri_yuzde": ozet["gunluk_getiri"],
+            "fon_kategori": anlik.get("fonKategori"),
+            "tefas_aktif": tefas_aktif,
+            "son_tarih": (ozet or {}).get("son_tarih"),
+            "son_fiyat": (ozet or {}).get("son_fiyat") or anlik.get("sonFiyat"),
+            "onceki_tarih": (ozet or {}).get("onceki_tarih"),
+            "onceki_fiyat": (ozet or {}).get("onceki_fiyat"),
+            "gunluk_getiri_yuzde": (ozet or {}).get("gunluk_getiri")
+            or anlik.get("gunlukGetiri"),
             "portfoy_buyukluk": anlik.get("portBuyukluk"),
-            "yatirimci_sayisi": anlik.get("yatirimciSayisi"),
+            "yatirimci_sayisi": anlik.get("yatirimciSayi"),
+            "pay_adedi": anlik.get("payAdet"),
+            "kategori_derece": anlik.get("kategoriDerece"),
+            "kategori_fon_sayisi": anlik.get("kategoriFonSay"),
+            "pazar_payi_yuzde": anlik.get("pazarPayi"),
         }
     except tefas.TefasAPIError as e:
         return {"success": False, "error": f"TEFAS API hatası: {e}"}
@@ -239,6 +254,7 @@ def donemsel_getiri_ozeti(fon_kodu: str) -> dict:
                     "fon_unvan": r.get("fonUnvan") or r.get("unvan"),
                     "fon_turu": r.get("fonTurAciklama"),
                     "risk_degeri": r.get("riskDegeri"),
+                    "tefas_durum": r.get("tefasDurum"),
                     "getiriler_yuzde": {
                         "1ay": r.get("getiri1a"),
                         "3ay": r.get("getiri3a"),
@@ -249,7 +265,10 @@ def donemsel_getiri_ozeti(fon_kodu: str) -> dict:
                         "5yil": r.get("getiri5y"),
                     },
                 }
-        return {"success": False, "error": f"{kod} dönemsel getiri tablosunda yok"}
+        return {
+            "success": False,
+            "error": f"{kod} dönemsel getiri tablosunda yok (TEFAS bu fonu kapsam dışı tutuyor olabilir; fiyat için get_fon_fiyat dene)",
+        }
     except tefas.TefasAPIError as e:
         return {"success": False, "error": f"TEFAS API hatası: {e}"}
 
