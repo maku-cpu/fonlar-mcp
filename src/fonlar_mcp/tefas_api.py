@@ -10,28 +10,44 @@ Yeni site (https://www.tefas.gov.tr/tr) Next.js + Akamai TSPD.
 HTML sayfaları bot korumalı, API endpoint'leri ise sadece /tr ana sayfasına
 bir GET (cookie almak için) sonrası Python'dan çağrılabiliyor.
 
-HTTP isteklerinde session reuse + 10dk TTL ile cookie tazeleme uygular.
+Ortak'taki diğer modüllerle aynı interface stilini takip eder:
+  - `fvt_api.py` ile uyumlu fonksiyon adları (gerektiğinde)
+  - HTTP isteklerinde session reuse + 10dk TTL ile cookie tazeleme
 """
 
 import time
 import json
-import requests
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Tuple, Callable, Iterator
 
+# curl_cffi: Chrome TLS fingerprint impersonation — Akamai TSPD bypass için
+# vanilla requests'ten çok daha sağlam. 0.13+ gerekli.
+try:
+    from curl_cffi import requests as _http
+    _HTTP_BACKEND = "curl_cffi"
+except ImportError:
+    import requests as _http  # type: ignore
+    _HTTP_BACKEND = "requests"
+
+# Network/HTTP istisnaları için ortak yakalama (her iki backend'de de geçerli).
+_HTTPError = getattr(_http, "HTTPError", Exception)
+_RequestException = getattr(_http, "RequestException", Exception)
+
 BASE_URL = "https://www.tefas.gov.tr"
 USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+_IMPERSONATE = "chrome131"
 
-_session: Optional[requests.Session] = None
+_session = None
 _session_init_time: float = 0.0
 _SESSION_TTL = 600  # 10 dk
 
 # TEFAS dakikada ~6 istek sınırına sahip → ardışık chunked çağrılar için
 # minimum aralık (saniye). _post içinde global olarak uygulanır.
-_MIN_REQUEST_INTERVAL = 10.0
+# curl_cffi ile TLS challenge azaldığı için 8sn'ye çekildi (önceki 10sn).
+_MIN_REQUEST_INTERVAL = 8.0
 _last_request_time: float = 0.0
 
 # Tek POST içinde TEFAS'ın kabul ettiği maksimum tarih aralığı (~1 ay).
@@ -135,11 +151,14 @@ PORTFOY_KOD_LABEL: Dict[str, str] = {
 # ============================================================
 #  SESSION YÖNETİMİ
 # ============================================================
-def _get_session() -> requests.Session:
+def _get_session():
     global _session, _session_init_time
     now = time.time()
     if _session is None or now - _session_init_time > _SESSION_TTL:
-        s = requests.Session()
+        if _HTTP_BACKEND == "curl_cffi":
+            s = _http.Session(impersonate=_IMPERSONATE)
+        else:
+            s = _http.Session()
         s.headers.update({
             "User-Agent": USER_AGENT,
             "Accept": "application/json, text/plain, */*",
@@ -156,20 +175,22 @@ def _get_session() -> requests.Session:
             "Sec-Fetch-Site": "same-origin",
         })
         nav_headers = {
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Sec-Fetch-Dest": "document",
             "Sec-Fetch-Mode": "navigate",
             "Sec-Fetch-Site": "none",
         }
-        s.get(f"{BASE_URL}/tr/", timeout=15, headers=nav_headers)
-        # Anti-bot warmup: API kullanılan bir sayfayı ziyaret ederek
-        # ekstra session cookie alınır — bu olmadan ilk POST boş yanıt döner.
+        # Cookie warmup. curl_cffi'nin TLS fingerprint'i sayesinde tek GET yetiyor;
+        # vanilla requests fallback'inde Akamai TSPD challenge için ikinci sayfa da gerekli.
         try:
-            s.get(
-                f"{BASE_URL}/tr/FonAnaliz/FonKarsilastirma.aspx",
-                timeout=15,
-                headers={**nav_headers, "Sec-Fetch-Site": "same-origin",
-                         "Referer": f"{BASE_URL}/tr/"},
-            )
+            s.get(f"{BASE_URL}/tr/", timeout=15, headers=nav_headers)
+            if _HTTP_BACKEND != "curl_cffi":
+                s.get(
+                    f"{BASE_URL}/tr/FonAnaliz/FonKarsilastirma.aspx",
+                    timeout=15,
+                    headers={**nav_headers, "Sec-Fetch-Site": "same-origin",
+                             "Referer": f"{BASE_URL}/tr/"},
+                )
         except Exception:
             pass
         _session = s
@@ -207,7 +228,7 @@ def _post(path: str, body: Dict[str, Any], timeout: int = 25,
         try:
             r = s.post(url, json=body, timeout=timeout)
             _last_request_time = time.time()
-        except requests.RequestException as e:
+        except _RequestException as e:
             last_err = f"network: {e}"
             time.sleep(min(2 ** attempt, 30))
             continue
@@ -225,7 +246,7 @@ def _post(path: str, body: Dict[str, Any], timeout: int = 25,
 
         try:
             r.raise_for_status()
-        except requests.HTTPError as e:
+        except _HTTPError as e:
             if attempt == max_retry - 1:
                 raise TefasAPIError(f"HTTP {r.status_code}: {e}") from e
             time.sleep(min(2 ** attempt, 30))
@@ -386,7 +407,7 @@ def fonlar_gunluk_detay(
 def fonlar_gunluk_detay_hepsi(fon_tipi: str = "YAT",
                                 bas_tarih: Optional[str] = None,
                                 bit_tarih: Optional[str] = None,
-                                sayfa_boyutu: int = 250) -> List[Dict[str, Any]]:
+                                sayfa_boyutu: int = 1000) -> List[Dict[str, Any]]:
     """fonlar_gunluk_detay'ın tüm fonları çeken hali (otomatik sayfalama).
 
     Sayfalar arası TEFAS rate-limit'ine (6 req/dk) saygılı: ilk sayfa
@@ -417,7 +438,7 @@ def fonlar_gunluk_detay_hepsi(fon_tipi: str = "YAT",
 def fonlar_gunluk_detay_aralik(fon_tipi: str = "YAT",
                                  bas_tarih: str = "",
                                  bit_tarih: str = "",
-                                 sayfa_boyutu: int = 250,
+                                 sayfa_boyutu: int = 1000,
                                  fon_kodu: Optional[str] = None,
                                  pencere_gun: int = _MAX_DATE_WINDOW_DAYS,
                                  ) -> List[Dict[str, Any]]:
@@ -511,7 +532,7 @@ def fonlar_portfoy_dagilimi(
     fon_tipi: str = "YAT",
     tarih: Optional[str] = None,
     bas_sira: int = 1,
-    bit_sira: int = 100,
+    bit_sira: int = 1000,
 ) -> List[Dict[str, Any]]:
     """Birden çok fonun portföy dağılımı (sayfalı)."""
     t = tarih or _son_isgunu_yyyymmdd()
@@ -530,7 +551,7 @@ def fonlar_portfoy_dagilimi_aralik(
     fon_tipi: str = "YAT",
     bas_tarih: str = "",
     bit_tarih: str = "",
-    sayfa_boyutu: int = 100,
+    sayfa_boyutu: int = 1000,
     fon_kodu: Optional[str] = None,
     pencere_gun: int = _MAX_DATE_WINDOW_DAYS,
 ) -> List[Dict[str, Any]]:
@@ -727,10 +748,46 @@ def fund_returns_export(listing_type: str = "return", fon_tipi: str = "YAT") -> 
 
 
 # ============================================================
-#  10) BULK SON FİYAT
+#  10) FVT-UYUMLU YÜKSEK SEVİYE WRAPPER'LAR
 # ============================================================
+def fvt_uyumlu_tum_fonlar() -> List[Dict[str, Any]]:
+    """fvt_api.fvt_tum_fonlar() ile uyumlu format döner.
+
+    Eğer bir kod fvt_api.fvt_tum_fonlar() bekliyorsa bunu fallback olarak
+    kullanabilir. Sadece minimum alanlar: fon_kodu, fon_adi, fiyat, getiri,
+    sirket_kodu, kategori (basit).
+    """
+    fonlar = tum_fonlar("YAT")
+    sonuc = []
+    for f in fonlar:
+        sonuc.append({
+            "fon_kodu": f.get("fonKod", ""),
+            "fon_adi": f.get("unvan", ""),
+            "sirket_kodu": f.get("kurucuKod", ""),
+            "kategori": "",
+            "fiyat": None,  # tum_fonlar fiyat vermiyor; gerekirse fon_anlik_bilgi
+            "getiri": None,
+        })
+    return sonuc
+
+
+def fon_son_fiyat_ve_getiri(fon_kodu: str) -> Tuple[Optional[float], Optional[float], str]:
+    """fvt_api'den son fiyat + günlük getiri muadili.
+    Returns: (son_fiyat, gunluk_getiri_yuzde, son_tarih)
+    """
+    info = fon_anlik_bilgi(fon_kodu)
+    if not info:
+        return (None, None, "")
+    fiyat = info.get("sonFiyat")
+    getiri = info.get("gunlukGetiri")
+    # Tarih ayrıca lazım — fonFiyatBilgi'den son satır
+    rows = fon_fiyat_gecmisi(fon_kodu, PERIYOD_HAFTA)
+    son_tarih = rows[-1]["tarih"] if rows else ""
+    return (fiyat, getiri, son_tarih)
+
+
 def fonlar_son_fiyat_bulk(fon_tipi: str = "YAT", tarih: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
-    """BULK son fiyat — tüm fonlar için fiyat eşlemesi.
+    """BULK son fiyat — tek istekte tüm fonlar için fiyat.
 
     fonGnlBlgSiraliGetir kullanarak tüm fonların {fonKodu: {fiyat, tarih, ...}} eşlemesini döner.
     Yaklaşık 4-10 istek (250'lik sayfa) ile 1000+ fon.
@@ -744,28 +801,30 @@ def fonlar_son_fiyat_bulk(fon_tipi: str = "YAT", tarih: Optional[str] = None) ->
 #  CLI / SMOKE TEST
 # ============================================================
 if __name__ == "__main__":
-    print("=== TEFAS API smoke test ===\n")
+    print(f"=== TEFAS API smoke test (backend={_HTTP_BACKEND}) ===\n")
+    KOD = "IPB"
 
-    print("[1] fon_fiyat_gecmisi('AAK', haftalık):")
-    for r in fon_fiyat_gecmisi("AAK", PERIYOD_HAFTA):
+    print(f"[1] fon_fiyat_gecmisi('{KOD}', haftalık):")
+    for r in fon_fiyat_gecmisi(KOD, PERIYOD_HAFTA):
         print(f"   {r['tarih']}  {r['fiyat']}")
 
-    print("\n[2] fon_5y_fiyat('AAK')[-1] (son fiyat) ve toplam gün:")
-    p5 = fon_5y_fiyat("AAK")
-    print(f"   {len(p5)} gün, ilk={p5[0]['tarih']} son={p5[-1]['tarih']} fiyat={p5[-1]['fiyat']}")
+    print(f"\n[2] fon_5y_fiyat('{KOD}') sayım:")
+    p5 = fon_5y_fiyat(KOD)
+    if p5:
+        print(f"   {len(p5)} gün, ilk={p5[0]['tarih']} son={p5[-1]['tarih']} fiyat={p5[-1]['fiyat']}")
 
-    print("\n[3] fon_anlik_bilgi('AFA'):")
-    print("  ", fon_anlik_bilgi("AFA"))
+    print(f"\n[3] fon_anlik_bilgi('{KOD}'):")
+    print("  ", fon_anlik_bilgi(KOD))
 
-    print("\n[4] fon_portfoy_dagilimi('AAK'):")
-    p = fon_portfoy_dagilimi("AAK", "20260424")
+    print(f"\n[4] fon_portfoy_dagilimi('{KOD}'):")
+    p = fon_portfoy_dagilimi(KOD)
     if p:
         print("  ", portfoy_dagilimi_normalize(p))
 
-    print("\n[5] fonlar_son_fiyat_bulk (24.04.2026) — sayım:")
-    bulk = fonlar_son_fiyat_bulk("YAT", "20260424")
-    print(f"   {len(bulk)} fon. AAK örnek: {bulk.get('AAK')}")
+    print("\n[5] fonlar_son_fiyat_bulk — sayım:")
+    bulk = fonlar_son_fiyat_bulk("YAT")
+    print(f"   {len(bulk)} fon. {KOD} örnek: {bulk.get(KOD)}")
 
-    print("\n[6] tum_fonlar — ilk 2:")
-    for f in tum_fonlar("YAT")[:2]:
+    print("\n[6] tum_fonlar -> fvt_uyumlu_tum_fonlar -> ilk 2:")
+    for f in fvt_uyumlu_tum_fonlar()[:2]:
         print("  ", f)

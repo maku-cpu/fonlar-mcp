@@ -1,6 +1,6 @@
 [project]
 name = "fonlar-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "TEFAS verilerini Claude'a sunan MCP sunucusu (Türk yatırım fonları)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -8,6 +8,7 @@ keywords = ["mcp", "claude", "tefas", "fon", "yatirim", "turkey"]
 requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.0.0",
+    "curl_cffi>=0.7.0",
     "requests>=2.31.0",
 ]
 
